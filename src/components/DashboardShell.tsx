@@ -29,6 +29,7 @@ import {
   Menu,
   X,
   Radio,
+  Inbox,
 } from "lucide-react";
 import { SIDEBAR_MODULES, ROLE_LABELS, canAccessModule, ModuleId, RoleCode } from "@/lib/rbac";
 
@@ -43,6 +44,7 @@ const ICONS: Record<ModuleId, React.ComponentType<{ className?: string }>> = {
   production: Factory,
   products: ShoppingBag,
   customers: Users,
+  requests: Inbox,
   partners: Handshake,
   finance: Wallet,
   environmental: Globe,

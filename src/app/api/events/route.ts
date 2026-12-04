@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { subscribeRealtime, RealtimeEvent } from "@/lib/realtime";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60; // serverless streams are time-limited; EventSource reconnects automatically
 
 export async function GET(req: NextRequest) {
   const encoder = new TextEncoder();

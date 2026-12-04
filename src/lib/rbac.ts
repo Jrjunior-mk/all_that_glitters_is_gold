@@ -17,6 +17,7 @@ export type ModuleId =
   | "production"
   | "products"
   | "customers"
+  | "requests"
   | "partners"
   | "finance"
   | "environmental"
@@ -43,6 +44,7 @@ export const SIDEBAR_MODULES: NavItem[] = [
   { id: "cleaning", label: "Cleaning", href: "/dashboard/cleaning", section: "operations" },
   { id: "production", label: "Production", href: "/dashboard/production", section: "operations" },
   { id: "products", label: "Product Management", href: "/dashboard/products", section: "commercial" },
+  { id: "requests", label: "Requests", href: "/dashboard/requests", section: "core" },
   { id: "customers", label: "Customers", href: "/dashboard/customers", section: "commercial" },
   { id: "partners", label: "Partners", href: "/dashboard/partners", section: "commercial" },
   { id: "finance", label: "Finance", href: "/dashboard/finance", section: "commercial" },
@@ -68,6 +70,7 @@ export const ROLE_MODULES: Record<RoleCode, ModuleId[]> = {
     "overview",
     "waste-collection",
     "trucks",
+    "requests",
     "inventory",
     "sorting",
     "shredding",
@@ -88,12 +91,14 @@ export const ROLE_MODULES: Record<RoleCode, ModuleId[]> = {
     "overview",
     "waste-collection",
     "trucks",
+    "requests",
     "reports",
     "notifications",
   ],
   RECYCLING_COMPANY: [
     "overview",
     "waste-collection",
+    "requests",
     "inventory",
     "sorting",
     "shredding",
@@ -118,6 +123,7 @@ export const ROLE_MODULES: Record<RoleCode, ModuleId[]> = {
   ],
   CUSTOMER: [
     "overview",
+    "requests",
     "products",
     "finance",
     "notifications",
@@ -140,6 +146,8 @@ export const ROLE_PERMISSIONS: Record<RoleCode, string[]> = {
     "trucks:manage_own",
     "drivers:manage_own",
     "reports:collection",
+    "requests:create",
+    "requests:read_own",
   ],
   RECYCLING_COMPANY: [
     "collections:read",
@@ -154,6 +162,8 @@ export const ROLE_PERMISSIONS: Record<RoleCode, string[]> = {
     "employees:read",
     "environmental:read",
     "reports:operations",
+    "requests:read_open",
+    "requests:respond",
   ],
   ENVIRONMENTAL_ORG: [
     "environmental:read",
@@ -166,6 +176,8 @@ export const ROLE_PERMISSIONS: Record<RoleCode, string[]> = {
     "orders:create",
     "orders:read_own",
     "invoices:read_own",
+    "requests:create",
+    "requests:read_own",
   ],
   VOLUNTEER: [
     "events:read",

@@ -14,10 +14,11 @@ export async function GET() {
     db
       .prepare(
         `SELECT * FROM notifications
-         WHERE target_role = 'ALL' OR target_role = ? OR ? = 'SUPER_ADMIN'
+         WHERE (target_user_id IS NULL AND (target_role = 'ALL' OR target_role = ? OR ? = 'SUPER_ADMIN'))
+            OR target_user_id = ?
          ORDER BY id DESC LIMIT 60`
       )
-      .all(user.role_code, user.role_code)
+      .all(user.role_code, user.role_code, user.id)
   );
   const unreadCount = rows.filter((r) => (r as { is_read: number }).is_read === 0).length;
   return NextResponse.json({ notifications: rows, unreadCount });
@@ -33,10 +34,14 @@ export async function PATCH(req: NextRequest) {
   if (body.markAll) {
     db.prepare(
       `UPDATE notifications SET is_read = 1
-       WHERE target_role = 'ALL' OR target_role = ? OR ? = 'SUPER_ADMIN'`
-    ).run(user.role_code, user.role_code);
+       WHERE (target_user_id IS NULL AND (target_role = 'ALL' OR target_role = ? OR ? = 'SUPER_ADMIN'))
+          OR target_user_id = ?`
+    ).run(user.role_code, user.role_code, user.id);
   } else if (body.id) {
-    db.prepare("UPDATE notifications SET is_read = 1 WHERE id = ?").run(Number(body.id));
+    db.prepare(
+      `UPDATE notifications SET is_read = 1
+       WHERE id = ? AND (target_user_id IS NULL OR target_user_id = ?)`
+    ).run(Number(body.id), user.id);
   }
   return NextResponse.json({ ok: true });
 }

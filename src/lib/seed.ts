@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite";
 import { getDb, runInTransaction } from "./db";
 import { hashPassword } from "./crypto";
 
@@ -18,7 +19,11 @@ function daysAheadISO(days: number, hour = 9): string {
 export function ensureSeeded() {
   const db = getDb();
   const userCount = db.prepare("SELECT COUNT(*) as c FROM users").get() as { c: number };
-  if (userCount.c > 0) return;
+  if (userCount.c > 0) {
+    // Existing databases created before the Requests feature still get its sample data once
+    seedSampleRequestsOnce();
+    return;
+  }
 
   runInTransaction((tx) => {
     // 1. Roles & Permissions
@@ -557,5 +562,91 @@ export function ensureSeeded() {
     tx.prepare(
       "INSERT INTO audit_logs (user_id, user_email, user_role, action, entity_type, entity_id, details) VALUES (1, 'admin@twendegreen.co.ke', 'SUPER_ADMIN', 'SYSTEM_INITIALIZED', 'database', 'seed', 'Seeded TWENDE GREEN Kenyan sample dataset')"
     ).run();
+
+    seedSampleRequests(tx);
   });
+}
+
+const globalForSeed = globalThis as unknown as { __twendeRequestsSeeded?: boolean };
+
+function seedSampleRequestsOnce() {
+  if (globalForSeed.__twendeRequestsSeeded) return;
+  globalForSeed.__twendeRequestsSeeded = true;
+  runInTransaction((tx) => seedSampleRequests(tx));
+}
+
+/** Demo requests showing each state of the customer / agency -> recycling company flow. Idempotent. */
+function seedSampleRequests(db: DatabaseSync) {
+  const existing = db.prepare("SELECT COUNT(*) AS c FROM service_requests").get() as { c: number };
+  if (existing.c > 0) return;
+
+  const byEmail = (email: string) =>
+    db
+      .prepare("SELECT id, full_name, phone, agency_id, customer_id, organization_id FROM users WHERE email = ?")
+      .get(email) as
+      | { id: number; full_name: string; phone: string | null; agency_id: number | null; customer_id: number | null; organization_id: number | null }
+      | undefined;
+
+  const customer = byEmail("customer@twendegreen.co.ke");
+  const agency = byEmail("agency@twendegreen.co.ke");
+  const recycler = byEmail("recycling@twendegreen.co.ke");
+  if (!customer || !agency || !recycler || !recycler.organization_id) return;
+
+  const org = db.prepare("SELECT name FROM organizations WHERE id = ?").get(recycler.organization_id) as { name: string } | undefined;
+  const orgName = org?.name ?? "Recycling company";
+  const cust = customer.customer_id
+    ? (db.prepare("SELECT physical_location FROM customers WHERE id = ?").get(customer.customer_id) as { physical_location: string } | undefined)
+    : undefined;
+
+  const insertReq = db.prepare(
+    `INSERT INTO service_requests
+       (request_ref, request_type, title, description, requester_user_id, requester_role, requester_name, requester_phone,
+        agency_id, customer_id, plastic_category_code, estimated_weight_kg, location, preferred_date, status,
+        responded_by_user_id, responded_by_name, responding_org_id, responding_org_name, response_message,
+        scheduled_date, responded_at, is_sample, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+  );
+  const insertMsg = db.prepare(
+    `INSERT INTO request_messages (request_id, sender_user_id, sender_name, sender_role, sender_org_id, message, kind, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  const dateOnly = (iso: string) => iso.slice(0, 10);
+
+  // 1. Customer pickup request, still waiting for a recycler
+  insertReq.run(
+    "REQ-SAMPLE-0001", "WASTE_PICKUP", "Pickup of 120 kg PET bottles",
+    "Clean, crushed PET bottles from our estate clean-up. Bagged in 20 sacks near the gate.",
+    customer.id, "CUSTOMER", customer.full_name, customer.phone, null, customer.customer_id,
+    "PET", 120, cust?.physical_location ?? "Nairobi", dateOnly(daysAheadISO(3)), "PENDING",
+    null, null, null, null, null, null, null, daysAgoISO(0, 8), daysAgoISO(0, 8)
+  );
+
+  // 2. Agency delivery slot, accepted with a reply
+  const r2 = insertReq.run(
+    "REQ-SAMPLE-0002", "DELIVERY_SLOT", "Slot for 3.2 t HDPE from Dandora hub",
+    "Sorted HDPE crates, one truck (KDK 412M). Need a weighbridge slot before noon.",
+    agency.id, "COLLECTION_AGENCY", agency.full_name, agency.phone, agency.agency_id, null,
+    "HDPE", 3200, "Dandora Recovery Hub", dateOnly(daysAheadISO(2)), "ACCEPTED",
+    recycler.id, recycler.full_name, recycler.organization_id, orgName,
+    "Slot confirmed. Please arrive at Gate 2 between 9:00 and 11:30.",
+    dateOnly(daysAheadISO(2)), daysAgoISO(1, 15), daysAgoISO(2, 16), daysAgoISO(1, 15)
+  );
+  const r2id = Number(r2.lastInsertRowid);
+  insertMsg.run(r2id, recycler.id, recycler.full_name, "RECYCLING_COMPANY", recycler.organization_id,
+    "Slot confirmed. Please arrive at Gate 2 between 9:00 and 11:30.", "ACCEPTED", daysAgoISO(1, 15));
+  insertMsg.run(r2id, agency.id, agency.full_name, "COLLECTION_AGENCY", null,
+    "Thanks. Driver Samuel Mwangi will be on site, phone +254 712 330 110.", "REPLY", daysAgoISO(1, 16));
+
+  // 3. Customer pickup the recycler had to decline
+  const r3 = insertReq.run(
+    "REQ-SAMPLE-0003", "WASTE_PICKUP", "Pickup of 40 kg mixed plastics",
+    "Mixed household plastics, not sorted.",
+    customer.id, "CUSTOMER", customer.full_name, customer.phone, null, customer.customer_id,
+    "OTHER_RECYCLABLE", 40, "Kisumu, Milimani", dateOnly(daysAheadISO(5)), "DECLINED",
+    recycler.id, recycler.full_name, recycler.organization_id, orgName,
+    "Kisumu is outside our current pickup zone, and 40 kg is below our minimum pickup load of 100 kg.",
+    null, daysAgoISO(3, 11), daysAgoISO(4, 9), daysAgoISO(3, 11)
+  );
+  insertMsg.run(Number(r3.lastInsertRowid), recycler.id, recycler.full_name, "RECYCLING_COMPANY", recycler.organization_id,
+    "Kisumu is outside our current pickup zone, and 40 kg is below our minimum pickup load of 100 kg.", "DECLINED", daysAgoISO(3, 11));
 }

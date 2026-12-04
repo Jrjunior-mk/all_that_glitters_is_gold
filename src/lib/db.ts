@@ -600,7 +600,140 @@ export function initSchema(db: DatabaseSync) {
       processed_status TEXT NOT NULL DEFAULT 'RECEIVED',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    -- Requests raised by customers / collection agencies, answered by recycling companies
+    CREATE TABLE IF NOT EXISTS service_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      request_ref TEXT UNIQUE NOT NULL,
+      request_type TEXT NOT NULL CHECK (request_type IN ('WASTE_PICKUP','DELIVERY_SLOT','PRODUCT_ENQUIRY','PLASTIC_AVAILABILITY')),
+      title TEXT NOT NULL,
+      description TEXT,
+      requester_user_id INTEGER NOT NULL REFERENCES users(id),
+      requester_role TEXT NOT NULL,
+      requester_name TEXT NOT NULL,
+      requester_phone TEXT,
+      agency_id INTEGER REFERENCES collection_agencies(id),
+      customer_id INTEGER REFERENCES customers(id),
+      plastic_category_code TEXT REFERENCES plastic_categories(code),
+      estimated_weight_kg REAL CHECK (estimated_weight_kg IS NULL OR estimated_weight_kg >= 0),
+      location TEXT,
+      preferred_date TEXT,
+      status TEXT NOT NULL DEFAULT 'PENDING'
+        CHECK (status IN ('PENDING','ACCEPTED','DECLINED','CANCELLED','COMPLETED')),
+      responded_by_user_id INTEGER REFERENCES users(id),
+      responded_by_name TEXT,
+      responding_org_id INTEGER REFERENCES organizations(id),
+      responding_org_name TEXT,
+      response_message TEXT,
+      scheduled_date TEXT,
+      responded_at TEXT,
+      completed_at TEXT,
+      is_sample INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_service_requests_status ON service_requests(status);
+    CREATE INDEX IF NOT EXISTS idx_service_requests_requester ON service_requests(requester_user_id);
+
+    CREATE TABLE IF NOT EXISTS request_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      request_id INTEGER NOT NULL REFERENCES service_requests(id) ON DELETE CASCADE,
+      sender_user_id INTEGER REFERENCES users(id),
+      sender_name TEXT NOT NULL,
+      sender_role TEXT NOT NULL,
+      sender_org_id INTEGER REFERENCES organizations(id),
+      message TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'REPLY' CHECK (kind IN ('REPLY','ACCEPTED','DECLINED','CANCELLED','COMPLETED')),
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_request_messages_request ON request_messages(request_id);
   `);
+
+  migrateSchema(db);
+}
+
+// Lightweight in-place migrations for databases created before a column existed.
+function migrateSchema(db: DatabaseSync) {
+  const notifCols = db.prepare("PRAGMA table_info(notifications)").all() as Array<{ name: string }>;
+  if (!notifCols.some((c) => c.name === "target_user_id")) {
+    // NULL = role-wide broadcast (existing behaviour); a value = private to that user
+    db.exec("ALTER TABLE notifications ADD COLUMN target_user_id INTEGER REFERENCES users(id)");
+  }
+
+  const requestTable = db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'service_requests'"
+  ).get() as { sql: string } | undefined;
+  if (requestTable && !requestTable.sql.includes("PLASTIC_AVAILABILITY")) {
+    db.exec("PRAGMA foreign_keys = OFF");
+    db.exec("ALTER TABLE request_messages RENAME TO request_messages_migration");
+    db.exec("ALTER TABLE service_requests RENAME TO service_requests_migration");
+    db.exec(`
+      CREATE TABLE service_requests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        request_ref TEXT UNIQUE NOT NULL,
+        request_type TEXT NOT NULL CHECK (request_type IN ('WASTE_PICKUP','DELIVERY_SLOT','PRODUCT_ENQUIRY','PLASTIC_AVAILABILITY')),
+        title TEXT NOT NULL,
+        description TEXT,
+        requester_user_id INTEGER NOT NULL REFERENCES users(id),
+        requester_role TEXT NOT NULL,
+        requester_name TEXT NOT NULL,
+        requester_phone TEXT,
+        agency_id INTEGER REFERENCES collection_agencies(id),
+        customer_id INTEGER REFERENCES customers(id),
+        plastic_category_code TEXT REFERENCES plastic_categories(code),
+        estimated_weight_kg REAL CHECK (estimated_weight_kg IS NULL OR estimated_weight_kg >= 0),
+        location TEXT,
+        preferred_date TEXT,
+        status TEXT NOT NULL DEFAULT 'PENDING'
+          CHECK (status IN ('PENDING','ACCEPTED','DECLINED','CANCELLED','COMPLETED')),
+        responded_by_user_id INTEGER REFERENCES users(id),
+        responded_by_name TEXT,
+        responding_org_id INTEGER REFERENCES organizations(id),
+        responding_org_name TEXT,
+        response_message TEXT,
+        scheduled_date TEXT,
+        responded_at TEXT,
+        completed_at TEXT,
+        is_sample INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+      )
+    `);
+    db.exec(`
+      INSERT INTO service_requests
+      SELECT id, request_ref, request_type, title, description, requester_user_id, requester_role, requester_name,
+             requester_phone, agency_id, customer_id, plastic_category_code, estimated_weight_kg, location,
+             preferred_date, status, responded_by_user_id, responded_by_name, responding_org_id,
+             responding_org_name, response_message, scheduled_date, responded_at, completed_at, is_sample,
+             created_at, updated_at
+      FROM service_requests_migration
+    `);
+    db.exec("DROP TABLE service_requests_migration");
+    db.exec(`
+      CREATE TABLE request_messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        request_id INTEGER NOT NULL REFERENCES service_requests(id) ON DELETE CASCADE,
+        sender_user_id INTEGER REFERENCES users(id),
+        sender_name TEXT NOT NULL,
+        sender_role TEXT NOT NULL,
+        sender_org_id INTEGER REFERENCES organizations(id),
+        message TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'REPLY'
+          CHECK (kind IN ('REPLY','ACCEPTED','DECLINED','CANCELLED','COMPLETED')),
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+      )
+    `);
+    db.exec(`
+      INSERT INTO request_messages
+      SELECT id, request_id, sender_user_id, sender_name, sender_role, sender_org_id, message, kind, created_at
+      FROM request_messages_migration
+    `);
+    db.exec("DROP TABLE request_messages_migration");
+    db.exec("CREATE INDEX IF NOT EXISTS idx_service_requests_status ON service_requests(status)");
+    db.exec("CREATE INDEX IF NOT EXISTS idx_service_requests_requester ON service_requests(requester_user_id)");
+    db.exec("CREATE INDEX IF NOT EXISTS idx_request_messages_request ON request_messages(request_id)");
+    db.exec("PRAGMA foreign_keys = ON");
+  }
 }
 
 export function logAudit(
@@ -636,18 +769,21 @@ export function createNotification(
     message: string;
     severity?: "INFO" | "SUCCESS" | "WARNING" | "ALERT";
     targetRole?: string;
+    targetUserId?: number | null;
     relatedModule?: string;
     relatedRef?: string;
   }
 ) {
   db.prepare(
-    `INSERT INTO notifications (title, message, severity, target_role, related_module, related_ref)
-     VALUES (?, ?, ?, ?, ?, ?)`
+    `INSERT INTO notifications (title, message, severity, target_role, target_user_id, related_module, related_ref)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
   ).run(
     params.title,
     params.message,
     params.severity ?? "INFO",
-    params.targetRole ?? "ALL",
+    // A user-targeted notification must never fall back to a role-wide broadcast
+    params.targetUserId ? "USER" : params.targetRole ?? "ALL",
+    params.targetUserId ?? null,
     params.relatedModule ?? null,
     params.relatedRef ?? null
   );

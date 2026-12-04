@@ -4,6 +4,8 @@ export interface RealtimeEvent {
   type:
     | "COLLECTION_CREATED"
     | "COLLECTION_VERIFIED"
+    | "REQUEST_CREATED"
+    | "REQUEST_UPDATED"
     | "INVENTORY_UPDATED"
     | "BATCH_UPDATED"
     | "PRODUCT_UPDATED"

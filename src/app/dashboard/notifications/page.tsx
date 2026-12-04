@@ -94,7 +94,7 @@ export default function NotificationsPage() {
                 </div>
               </div>
               <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-gray-600 shrink-0">
-                {n.target_role}
+                {n.target_role === "USER" ? "For you" : n.target_role}
               </span>
             </div>
           ))
